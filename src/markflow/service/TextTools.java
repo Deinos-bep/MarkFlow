@@ -16,6 +16,10 @@ public final class TextTools {
             "!?\\[([^\\]]*)\\]\\([^\\n)]*\\)|(\\x60[^\\x60\\n]+\\x60|\\*\\*.+?\\*\\*|__.+?__|~~.+?~~|\\*[^*\\n]+\\*|(?<!\\w)_[^_\\n]+_(?!\\w))");
 
     public record Stats(long words, int characters, long tokens) {}
+    public static String cleanSpeech(String text) {
+        return text.strip().replaceAll("[\\s\\p{Z}]+", " ");
+    }
+
     public static Stats stats(String text) {
         return new Stats(WORDS.matcher(text).results().count(), text.codePointCount(0, text.length()),
                 TOKENS.matcher(text).results().count());

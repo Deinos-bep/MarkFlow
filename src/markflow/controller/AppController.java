@@ -19,7 +19,11 @@ import markflow.view.Window;
 public final class AppController {
     private final LocalStore store;
     private final Clipboard clipboard;
-    private final List<Entry> queue = new ArrayList<>();
+    private final List<Entry> documents = new ArrayList<>();
+    private final List<Entry> recordings = new ArrayList<>();
+    private List<Entry> queue = documents;
+    private MediaCatalog catalog;
+    private Conversion playback;
     private final List<Entry> history;
     private final Window view;
     private Settings settings;
@@ -37,6 +41,7 @@ public final class AppController {
         this.clipboard = clipboard;
         settings = store.load();
         history = store.entries();
+        catalog = MediaCatalog.scan(settings.media());
         view = new Window(this);
     }
 
@@ -47,6 +52,15 @@ public final class AppController {
 
     public Settings settings() { return settings; }
     public List<Entry> queue() { return List.copyOf(queue); }
+    public boolean media() { return queue == recordings; }
+    public void selectModule(boolean media) {
+        if (busy()) return;
+        queue = media ? recordings : documents;
+        if (media) catalog = MediaCatalog.scan(settings.media());
+    }
+
+    public MediaCatalog catalog() { return catalog; }
+    public void refreshCatalog() { catalog = MediaCatalog.scan(settings.media()); }
     public List<Entry> history() { return List.copyOf(history); }
     public boolean busy() { return task != null; }
     public boolean converting() { return busy() && batchActive; }
@@ -58,6 +72,7 @@ public final class AppController {
             store.save(next);
             boolean changeTheme = settings.theme() != next.theme();
             boolean changeExecutable = !settings.executable().equals(next.executable());
+            if (!settings.media().equals(next.media())) catalog = MediaCatalog.scan(next.media());
             settings = next;
             if (changeTheme) view.rebuild();
             view.refresh();
@@ -126,11 +141,37 @@ public final class AppController {
             if (!Files.isRegularFile(path)) {
                 ignored = true;
             } else if (queue.stream().noneMatch(item -> item.input().equals(path))) {
-                queue.add(Entry.queued(path, settings.format()));
+                queue.add(media() ? Entry.queued(path, settings.media().format(), Entry.Kind.AUDIO)
+                        : Entry.queued(path, settings.format()));
             }
         }
         view.refresh();
         if (ignored) view.notice("Selecciona archivos individuales. Las carpetas se omiten.");
+        if (media() && catalog.probe()) inspect();
+    }
+
+    private void inspect() {
+        List<Entry> pending = queue.stream().filter(e -> e.state() == State.QUEUED && e.duration() < 0).toList();
+        if (pending.isEmpty()) return;
+        new Work<Void>() {
+            @Override protected Void doInBackground() {
+                MediaService media = new MediaService(store, service, settings.media());
+                for (Entry item : pending) {
+                    if (service.cancelled()) break;
+                    try {
+                        publish(media.inspect(item));
+                    } catch (Exception ex) {
+                        publish(item.status(Entry.State.ERROR, message(ex)));
+                    }
+                }
+                return null;
+            }
+            @Override protected void process(List<Entry> changes) {
+                for (Entry change : changes) queue.replaceAll(e -> e.id().equals(change.id()) ? change : e);
+                view.refresh();
+            }
+            @Override void finish(Void unused) {}
+        }.execute();
     }
 
     public void remove(int index) {
@@ -147,10 +188,18 @@ public final class AppController {
         }
     }
 
-    public void convert() {
+    public void convert() { convert(""); }
+
+    public void convert(String prompt) {
         if (busy() || queue.isEmpty()) return;
         Settings current = settings;
-        queue.replaceAll(item -> Entry.queued(item.input(), current.format()));
+        boolean transcribing = media();
+        if (transcribing && !catalog.missing().isEmpty()) {
+            view.error(catalog.missing());
+            return;
+        }
+        queue.replaceAll(item -> Entry.queued(item.input(), transcribing ? current.media().format() : current.format(),
+                item.kind()).mediaInfo(item.kind(), item.duration()));
         List<Entry> batch = queue();
         Map<UUID, Integer> positions = new HashMap<>();
         for (int i = 0; i < batch.size(); i++) positions.put(batch.get(i).id(), i);
@@ -159,14 +208,21 @@ public final class AppController {
         new Work<Integer>() {
             @Override protected Integer doInBackground() {
                 int failures = 0;
+                MediaService media = new MediaService(store, service, current.media());
                 for (Entry item : batch) {
                     if (service.cancelled()) break;
                     publish(item.status(Entry.State.RUNNING, ""));
                     Entry result;
                     try {
-                        result = service.convert(item, current);
+                        if (transcribing) {
+                            Entry inspected = media.inspect(item);
+                            int index = positions.get(item.id());
+                            publish(inspected.status(Entry.State.RUNNING, ""));
+                            result = media.transcribe(inspected, current.folder(), prompt, (percent, phase) ->
+                                SwingUtilities.invokeLater(() -> view.mediaProgress(index, batch.size(), percent, phase)));
+                        } else result = service.convert(item, current);
                     } catch (Exception ex) {
-                        if (service.cancelled()) result = item.status(Entry.State.CANCELLED, "Conversión cancelada.");
+                        if (service.cancelled()) result = item.status(Entry.State.CANCELLED, "Proceso cancelado.");
                         else {
                             result = item.status(Entry.State.ERROR, message(ex));
                             failures++;
@@ -189,7 +245,8 @@ public final class AppController {
                     boolean active = change.state() == Entry.State.RUNNING;
                     if (!active) history.add(0, change);
                     view.progress(index + (active ? 0 : 1), batch.size(),
-                            active ? "Convirtiendo " + change.input().getFileName() : change.message());
+                            active ? (transcribing ? "Transcribiendo " : "Convirtiendo ") + change.input().getFileName()
+                                    : change.message());
                 }
                 view.refresh();
             }
@@ -202,7 +259,7 @@ public final class AppController {
                     if (item.state() == Entry.State.QUEUED) queue.set(i, item.status(Entry.State.CANCELLED, "Cancelado antes de iniciar."));
                     if (item.state() == Entry.State.DONE) done++;
                 }
-                String summary = service.cancelled() ? "Conversión cancelada" : done + " de " + batch.size() + " completados";
+                String summary = service.cancelled() ? "Proceso cancelado" : done + " de " + batch.size() + " completados";
                 if (failures > 0) summary += " · " + failures + " con error";
                 view.progress(done + failures, batch.size(), summary);
                 if (done == 1 && batch.size() == 1 && !service.cancelled()) open(queue.getFirst());
@@ -219,7 +276,8 @@ public final class AppController {
         try {
             store.clear();
             history.clear();
-            queue.removeIf(e -> e.state() != State.QUEUED);
+            documents.removeIf(e -> e.state() != State.QUEUED);
+            recordings.removeIf(e -> e.state() != State.QUEUED);
             view.refresh();
         } catch (IOException ex) {
             view.error("No se pudo borrar el historial. Comprueba los permisos.");
@@ -232,13 +290,15 @@ public final class AppController {
             if (!item.message().isBlank()) view.error(item.message());
             return;
         }
-        new Work<String[]>() {
-            @Override protected String[] doInBackground() throws IOException {
+        record Result(String text, String original, Transcript transcript) {}
+        new Work<Result>() {
+            @Override protected Result doInBackground() throws IOException {
                 Path raw = store.original(item.id());
-                return new String[]{Files.readString(item.result()), Files.exists(raw) ? Files.readString(raw) : null};
+                Transcript transcript = item.media() ? Transcript.parse(Files.readString(store.timings(item.id()))) : null;
+                return new Result(Files.readString(item.result()), Files.exists(raw) ? Files.readString(raw) : null, transcript);
             }
-            @Override void finish(String[] contents) {
-                view.result(item, contents[0], contents[1]);
+            @Override void finish(Result contents) {
+                view.result(item, contents.text(), contents.original(), contents.transcript());
             }
         }.execute();
     }
@@ -247,19 +307,62 @@ public final class AppController {
         if (busy()) return;
         new Work<Entry>() {
             @Override protected Entry doInBackground() throws IOException {
-                String text = format == Format.TEXT ? TextTools.optimize(content, Options.defaults(), true) : content;
+                String text = content;
+                if (format.subtitles()) {
+                    if (!item.media()) throw new IOException("Solo las transcripciones admiten subtítulos.");
+                    var transcript = Transcript.parse(Files.readString(store.timings(item.id())));
+                    text = transcript.subtitles(content, format == Format.VTT);
+                } else if (format == Format.TEXT && !item.media()) {
+                    text = TextTools.optimize(content, Options.defaults(), true);
+                }
                 Path file = service.export(folder, item.input().getFileName().toString(), format, text);
+                if (format.subtitles()) {
+                    SwingUtilities.invokeLater(() -> view.notice("Subtítulos guardados en " + file.getFileName()));
+                    return null;
+                }
                 Entry saved = item.saved(file, format, item.bytes(), item.millis(), item.limit());
                 store.save(saved);
                 return saved;
             }
             @Override void finish(Entry saved) {
+                if (saved == null) return;
                 history.removeIf(e -> e.id().equals(item.id()));
                 history.add(0, saved);
-                queue.replaceAll(e -> e.id().equals(item.id()) ? saved : e);
+                List<Entry> items = item.media() ? recordings : documents;
+                items.replaceAll(e -> e.id().equals(item.id()) ? saved : e);
                 view.saved(saved);
             }
         }.execute();
+    }
+
+    public void play(Entry item, double seconds) {
+        stopPlayback();
+        Conversion player = new Conversion(store);
+        playback = player;
+        MediaService media = new MediaService(store, player, settings.media());
+        new SwingWorker<Void, Void>() {
+            @Override protected Void doInBackground() throws Exception {
+                media.play(item, seconds);
+                return null;
+            }
+            @Override protected void done() {
+                if (playback != player) return;
+                playback = null;
+                try {
+                    get();
+                    view.notice("Reproducción finalizada.");
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                } catch (ExecutionException ex) {
+                    view.error(message(ex.getCause()));
+                }
+            }
+        }.execute();
+    }
+
+    public void stopPlayback() {
+        if (playback != null) playback.cancel();
+        playback = null;
     }
 
     public void copy(String text) {
@@ -285,6 +388,7 @@ public final class AppController {
 
     public void close() {
         closing = true;
+        stopPlayback();
         if (busy()) {
             view.setVisible(false);
             cancel();

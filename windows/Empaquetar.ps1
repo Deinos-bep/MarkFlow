@@ -4,7 +4,7 @@ Set-Location -LiteralPath (Split-Path $PSScriptRoot)
 & "$PSScriptRoot\Compilar.ps1" -Jdk $Jdk -Output 'build\staging'
 New-Item -ItemType Directory -Force -Path release | Out-Null
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-$installer = 'MarkFlow-Setup-1.0.0.exe'
+$installer = 'MarkFlow-Setup-1.1.0.exe'
 $resources = @(
     '/resource:build\staging\MarkFlow.exe,MarkFlow.exe'
     '/resource:build\staging\MarkFlow.jar,MarkFlow.jar'

@@ -1,12 +1,13 @@
 using System;
 using System.IO;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 internal static class Setup
 {
-    private const string Version = "1.0.0";
+    private const string Version = "1.1.0";
     private const string RegistryPath = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\MarkFlow";
     private static readonly string[] Files = {
         "MarkFlow.exe", "MarkFlow.jar", "MarkFlow.ico", "LICENSE", "THIRD-PARTY-NOTICES.md", "Uninstall.cmd"
@@ -19,35 +20,71 @@ internal static class Setup
             !File.Exists(Path.Combine(directory, "Uninstall.cmd")))
             throw new IOException("La carpeta de instalación ya contiene otros archivos.");
 
+        // Comprueba los bloqueos antes de reemplazar ningún archivo de la instalación anterior.
         foreach (string file in Files)
         {
             string path = Path.Combine(directory, file);
-            using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(file))
+            if (File.Exists(path))
+                using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) { }
+        }
+
+        foreach (string file in Files)
+        {
+            string path = Path.Combine(directory, file);
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
             {
-                if (input == null) throw new InvalidDataException("Falta el recurso " + file);
-                using (var output = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None))
-                    input.CopyTo(output);
+                using (Stream input = Assembly.GetExecutingAssembly().GetManifestResourceStream(file))
+                {
+                    if (input == null) throw new InvalidDataException("Falta el recurso " + file);
+                    using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        input.CopyTo(output);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
             }
         }
     }
 
-    private static void Shortcut(Environment.SpecialFolder destination, string directory)
+    private static bool IsMarkFlow(dynamic shortcut, string exe)
+    {
+        string target = shortcut.TargetPath;
+        if (String.Equals(target, exe, StringComparison.OrdinalIgnoreCase)) return true;
+        string description = shortcut.Description;
+        return String.Equals(Path.GetFileName(target), "MarkFlow.exe", StringComparison.OrdinalIgnoreCase)
+            && description.StartsWith("MarkFlow | ", StringComparison.Ordinal)
+            && File.Exists(Path.Combine(Path.GetDirectoryName(target), "MarkFlow.jar"));
+    }
+
+    private static void InstallShortcut(string directory, string desktop, string programs)
     {
         string exe = Path.Combine(directory, "MarkFlow.exe");
-        string link = Path.Combine(Environment.GetFolderPath(destination), "MarkFlow.lnk");
+        string link = Path.Combine(desktop, "MarkFlow.lnk");
         dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
         dynamic shortcut = shell.CreateShortcut(link);
-        if (File.Exists(link) && !String.Equals(shortcut.TargetPath, exe, StringComparison.OrdinalIgnoreCase))
-        {
-            link = Path.Combine(Environment.GetFolderPath(destination), "MarkFlow " + Version + ".lnk");
-            if (File.Exists(link)) return;
-            shortcut = shell.CreateShortcut(link);
-        }
+        if (File.Exists(link) && !IsMarkFlow(shortcut, exe))
+            throw new IOException("Ya existe un acceso directo de otra aplicación llamado MarkFlow.");
+
         shortcut.TargetPath = exe;
         shortcut.WorkingDirectory = directory;
         shortcut.IconLocation = Path.Combine(directory, "MarkFlow.ico") + ",0";
-        shortcut.Description = "MarkFlow | Markdown y texto";
+        shortcut.Description = "MarkFlow | Documentos, audio y video";
         shortcut.Save();
+
+        foreach (string folder in new[] { desktop, programs })
+        {
+            foreach (string other in Directory.GetFiles(folder, "MarkFlow*.lnk"))
+            {
+                if (String.Equals(other, link, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!Regex.IsMatch(Path.GetFileName(other), @"^MarkFlow(?: v?\d+(?:\.\d+){1,2})?\.lnk$", RegexOptions.IgnoreCase))
+                    continue;
+                if (IsMarkFlow(shell.CreateShortcut(other), exe)) File.Delete(other);
+            }
+        }
     }
 
     [STAThread]
@@ -58,8 +95,8 @@ internal static class Setup
         try
         {
             InstallFiles(directory);
-            Shortcut(Environment.SpecialFolder.DesktopDirectory, directory);
-            Shortcut(Environment.SpecialFolder.Programs, directory);
+            InstallShortcut(directory, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+                Environment.GetFolderPath(Environment.SpecialFolder.Programs));
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(RegistryPath))
             {
                 key.SetValue("DisplayName", "MarkFlow");
@@ -72,8 +109,8 @@ internal static class Setup
                 key.SetValue("NoRepair", 1);
             }
             MessageBox.Show("MarkFlow " + Version + " instalado para el usuario actual.\n\n" +
-                "Abre MarkFlow desde el menú Inicio. Necesitas Java 21 o posterior y MarkItDown. " +
-                "Si el conversor no se detecta, elige markitdown.exe en Configuración.",
+                "Abre MarkFlow desde el escritorio. Necesitas Java 21 o posterior. " +
+                "En Configuración puedes indicar las rutas de MarkItDown, Whisper.cpp, sus modelos y FFmpeg.",
                 "MarkFlow", MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
         catch (Exception ex)

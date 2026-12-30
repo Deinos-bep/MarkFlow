@@ -7,6 +7,9 @@ MarkFlow's MIT license covers its own code and assets. External tools and their 
 | Componente / Component | Uso / Purpose | Licencia / License |
 | --- | --- | --- |
 | [Microsoft MarkItDown](https://github.com/microsoft/markitdown) | CLI de conversión / Conversion CLI | [MIT, Copyright (c) Microsoft Corporation](https://github.com/microsoft/markitdown/blob/main/LICENSE) |
+| [Whisper.cpp](https://github.com/ggml-org/whisper.cpp) | Transcripción local / Local transcription | [MIT, Copyright (c) 2023–2026 The ggml authors](https://github.com/ggml-org/whisper.cpp/blob/master/LICENSE) |
+| [Whisper](https://github.com/openai/whisper) | Modelos originales / Original models | [MIT](https://github.com/openai/whisper/blob/main/LICENSE) |
+| [FFmpeg, FFprobe, FFplay](https://ffmpeg.org/) | Extracción y reproducción / Extraction and playback | [LGPL or GPL, depending on build](https://ffmpeg.org/legal.html) |
 | [Python](https://www.python.org/) | Entorno de MarkItDown / MarkItDown runtime | [PSF and other notices](https://docs.python.org/3/license.html) |
 | [Oracle JDK 21](https://www.oracle.com/java/technologies/downloads/) | Java, Swing, AWT | [Oracle NFTC](https://www.oracle.com/downloads/licenses/no-fee-license.html) |
 | [OpenJDK](https://openjdk.org/) | Alternativa de Java / Java alternative | [GPLv2 with Classpath Exception](https://openjdk.org/legal/gplv2+ce.html) |
@@ -14,9 +17,9 @@ MarkFlow's MIT license covers its own code and assets. External tools and their 
 | [Apache Ant](https://ant.apache.org/) | Compilación y pruebas / Build and tests | [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | [Apache NetBeans](https://netbeans.apache.org/) | IDE opcional / Optional IDE | [Apache 2.0](https://github.com/apache/netbeans/blob/master/LICENSE) |
 
-El instalador incluye solo los binarios de MarkFlow, su icono y los avisos. No redistribuye el JDK, .NET Framework, Python, MarkItDown ni paquetes de Python. Los archivos `LICENSE`, `NOTICE` y otros avisos de cada distribución permanecen en su instalación original.
+El instalador incluye solo los binarios de MarkFlow, su icono y los avisos. No redistribuye el JDK, .NET Framework, Python, MarkItDown ni paquetes de Python. Whisper.cpp, los modelos y FFmpeg también se instalan por separado. Los archivos `LICENSE`, `NOTICE` y otros avisos de cada distribución permanecen en su instalación original.
 
-The installer bundles only MarkFlow binaries, its icon and notices. It does not redistribute a JDK, .NET Framework, Python, MarkItDown or Python packages. Each distribution retains its own license and notice files.
+The installer bundles only MarkFlow binaries, its icon and notices. It does not redistribute a JDK, .NET Framework, Python, MarkItDown or Python packages. Whisper.cpp, models and FFmpeg are also installed separately. Each distribution retains its own license and notice files.
 
 ## Dependencias de Python / Python dependencies
 

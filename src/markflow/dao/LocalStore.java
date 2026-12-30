@@ -47,10 +47,17 @@ public final class LocalStore {
             Options o = new Options(flag(p, "spaces", false), flag(p, "blanks", false),
                     flag(p, "characters", false), flag(p, "titles", true), flag(p, "tables", true),
                     flag(p, "code", true), flag(p, "split", false), Integer.parseInt(p.getProperty("limit", "2000")));
+            MediaSettings media = defaults.media();
+            MediaSettings tools = new MediaSettings(Path.of(p.getProperty("whisper", media.whisper().toString())),
+                    Path.of(p.getProperty("models", media.models().toString())),
+                    Path.of(p.getProperty("ffmpeg", media.ffmpeg().toString())), p.getProperty("model", ""),
+                    p.getProperty("language", "es"), flag(p, "gpu", false), flag(p, "timestamps", false),
+                    flag(p, "clean", true), Integer.parseInt(p.getProperty("mediaLimit", "2000")),
+                    Format.valueOf(p.getProperty("mediaFormat", "TEXT")));
             return new Settings(Path.of(p.getProperty("exe", defaults.executable().toString())),
                     Path.of(p.getProperty("folder", defaults.folder().toString())),
                     Format.valueOf(p.getProperty("format", "MARKDOWN")),
-                    Theme.valueOf(p.getProperty("theme", "SYSTEM")), o);
+                    Theme.valueOf(p.getProperty("theme", "SYSTEM")), o, tools);
         } catch (IllegalArgumentException ex) {
             return defaults;
         }
@@ -75,11 +82,26 @@ public final class LocalStore {
         p.setProperty("code", Boolean.toString(o.code()));
         p.setProperty("split", Boolean.toString(o.split()));
         p.setProperty("limit", Integer.toString(o.limit()));
+        MediaSettings media = settings.media();
+        p.setProperty("whisper", media.whisper().toString());
+        p.setProperty("models", media.models().toString());
+        p.setProperty("ffmpeg", media.ffmpeg().toString());
+        p.setProperty("model", media.model());
+        p.setProperty("language", media.language());
+        p.setProperty("gpu", Boolean.toString(media.gpu()));
+        p.setProperty("timestamps", Boolean.toString(media.timestamps()));
+        p.setProperty("clean", Boolean.toString(media.clean()));
+        p.setProperty("mediaLimit", Integer.toString(media.limit()));
+        p.setProperty("mediaFormat", media.format().name());
         write(preferences, p);
     }
 
     public Path original(UUID id) {
         return history.resolve(id + ".original");
+    }
+
+    public Path timings(UUID id) {
+        return history.resolve(id + ".srt");
     }
 
     private Path record(UUID id) {
@@ -97,6 +119,8 @@ public final class LocalStore {
         p.setProperty("millis", Long.toString(entry.millis()));
         p.setProperty("message", entry.message());
         p.setProperty("limit", Integer.toString(entry.limit()));
+        p.setProperty("kind", entry.kind().name());
+        p.setProperty("duration", Long.toString(entry.duration()));
         write(record(entry.id()), p);
     }
 
@@ -113,7 +137,8 @@ public final class LocalStore {
                             Format.valueOf(p.getProperty("format")), Entry.State.valueOf(p.getProperty("state")),
                             result.isEmpty() ? null : Path.of(result), Long.parseLong(p.getProperty("bytes")),
                             Long.parseLong(p.getProperty("millis")), p.getProperty("message"),
-                            Integer.parseInt(p.getProperty("limit"))));
+                            Integer.parseInt(p.getProperty("limit")), Entry.Kind.valueOf(p.getProperty("kind", "DOCUMENT")),
+                            Long.parseLong(p.getProperty("duration", "-1"))));
                 } catch (RuntimeException ex) {
                     // Un registro dañado no impide consultar los demás.
                 }
@@ -127,6 +152,7 @@ public final class LocalStore {
         for (Entry entry : entries()) {
             Files.deleteIfExists(record(entry.id()));
             Files.deleteIfExists(original(entry.id()));
+            if (entry.media()) Files.deleteIfExists(timings(entry.id()));
         }
     }
 }

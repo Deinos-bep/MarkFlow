@@ -10,6 +10,7 @@ import javax.swing.event.*;
 import javax.swing.text.*;
 import markflow.controller.AppController;
 import markflow.model.Entry;
+import markflow.model.Transcript;
 import markflow.model.Settings.Format;
 import markflow.service.TextTools;
 import markflow.view.Icons.Glyph;
@@ -22,6 +23,11 @@ final class ResultView extends JPanel {
     private Entry item;
     private String saved;
     private final String original;
+    private final Transcript transcript;
+    private final Runnable back;
+    private final long originalTokens;
+    private JCheckBox timestamps;
+    private JComboBox<Transcript.Cue> segments;
     private final JTextArea editor = new JTextArea();
     private final JTextArea source = new JTextArea();
     private final JEditorPane rendered = new JEditorPane();
@@ -33,7 +39,7 @@ final class ResultView extends JPanel {
     private final Timer statsTimer = new Timer(280, e -> stats());
     private JTextComponent active;
 
-    ResultView(Window owner, AppController controller, Style style, Entry item, String text, String original, Runnable back) {
+    ResultView(Window owner, AppController controller, Style style, Entry item, String text, String original, Transcript transcript, Runnable back) {
         super(new BorderLayout(0, 18));
         setOpaque(false);
         this.owner = owner;
@@ -42,6 +48,9 @@ final class ResultView extends JPanel {
         this.item = item;
         this.saved = text;
         this.original = original;
+        this.transcript = transcript;
+        this.back = back;
+        this.originalTokens = item.media() && original != null ? TextTools.stats(original).tokens() : 0;
         file = style.title(item.result().getFileName().toString());
         file.setToolTipText(item.result().toString());
         JButton returnButton = style.iconButton(Glyph.BACK, "Volver", back);
@@ -71,7 +80,7 @@ final class ResultView extends JPanel {
         pages.add(style.scroll(editor), "editor");
         pages.add(style.scroll(rendered), "preview");
         pages.add(style.scroll(source), "original");
-        edit = style.button("Editor", null, false, () -> show("editor", editor));
+        edit = style.button(item.media() ? "Texto optimizado" : "Editor", null, false, () -> show("editor", editor));
         preview = style.button("Vista Markdown", null, false, () -> {
             rendered.setText(TextTools.html(editor.getText(), hex(style.ink), hex(style.muted)));
             rendered.setCaretPosition(0);
@@ -80,10 +89,12 @@ final class ResultView extends JPanel {
         raw = style.button("Original", null, false, () -> show("original", source));
         raw.setEnabled(original != null);
         search = style.field(12);
-        search.setToolTipText("Buscar dentro del documento");
+        search.setToolTipText(item.media() ? "Buscar en la transcripción" : "Buscar dentro del documento");
         search.addActionListener(e -> find());
         JButton find = style.iconButton(Glyph.SEARCH, "Buscar siguiente", this::find);
-        JPanel toolbar = horizontal(row(edit, gap(6), preview, gap(6), raw), row(search, gap(5), find));
+        JPanel tabs = item.media() ? row(edit, gap(6), raw) : row(edit, gap(6), preview, gap(6), raw);
+        JPanel toolbar = horizontal(tabs, row(search, gap(5), find));
+        if (item.media()) toolbar = stack(toolbar, gap(10), player());
         JPanel card = style.card(new BorderLayout(0, 12), 16);
         card.add(toolbar, BorderLayout.NORTH);
         card.add(pages);
@@ -106,16 +117,63 @@ final class ResultView extends JPanel {
         show("editor", editor);
     }
 
+    Entry item() { return item; }
+
+    ResultView rebuild(Style next) {
+        ResultView rebuilt = new ResultView(owner, controller, next, item, saved, original, transcript, back);
+        rebuilt.editor.setText(editor.getText());
+        rebuilt.search.setText(search.getText());
+        if (active == source) rebuilt.raw.doClick(0);
+        if (active == rendered) rebuilt.preview.doClick(0);
+        if (item.media()) {
+            rebuilt.timestamps.setSelected(timestamps.isSelected());
+            rebuilt.segments.setSelectedIndex(segments.getSelectedIndex());
+        }
+        return rebuilt;
+    }
+
+    private JPanel player() {
+        timestamps = style.check("Marcas de tiempo", transcript.hasTimestamps(editor.getText()));
+        timestamps.addActionListener(e -> {
+            try {
+                editor.setText(transcript.timestamps(editor.getText(), timestamps.isSelected()));
+                editor.setCaretPosition(0);
+            } catch (java.io.IOException ex) {
+                timestamps.setSelected(!timestamps.isSelected());
+                owner.error(ex.getMessage());
+            }
+        });
+        segments = style.combo(transcript.cues().toArray(Transcript.Cue[]::new));
+        segments.setPreferredSize(new Dimension(240, 36));
+        segments.setToolTipText("Selecciona el segmento desde el que quieres escuchar");
+        JButton play = style.iconButton(Glyph.PLAY, "Reproducir desde la marca", () -> {
+            Transcript.Cue cue = (Transcript.Cue) segments.getSelectedItem();
+            controller.play(item, cue.seconds());
+            notice("Reproduciendo desde " + cue.start());
+        });
+        JButton stop = style.iconButton(Glyph.STOP, "Detener reproducción", () -> {
+            controller.stopPlayback();
+            notice("Reproducción detenida.");
+        });
+        boolean available = controller.catalog().player() && java.nio.file.Files.isRegularFile(item.input());
+        play.setEnabled(available);
+        stop.setEnabled(available);
+        if (!available) play.setToolTipText("Se necesita FFplay y el archivo original para reproducir");
+        return horizontal(segments, row(play, gap(5), stop, gap(16), timestamps));
+    }
+
     private String hex(Color color) { return String.format("#%06x", color.getRGB() & 0xffffff); }
 
     private JPanel statistics() {
         JPanel stats = style.card(new GridLayout(1, 7, 6, 0), 15);
-        String[] keys = {"Original", "Resultado", "Palabras", "Caracteres", "Tokens est.", "Reducción", "Tiempo"};
+        String[] keys = item.media()
+                ? new String[]{"Duración", "Tokens antes", "Palabras", "Caracteres", "Tokens ahora", "Diferencia", "Tiempo"}
+                : new String[]{"Original", "Resultado", "Palabras", "Caracteres", "Tokens est.", "Reducción", "Tiempo"};
         for (int i = 0; i < keys.length; i++) {
             values[i] = style.heading("");
             JLabel key = style.hint(keys[i]);
             if (i == 4) key.setToolTipText("Estimación por grupos de hasta cuatro letras o dígitos y signos individuales.");
-            if (i == 5) key.setToolTipText("Variación del tamaño en bytes respecto al archivo original.");
+            if (i == 5 && !item.media()) key.setToolTipText("Variación del tamaño en bytes respecto al archivo original.");
             stats.add(stack(key, gap(5), values[i]));
         }
         return stats;
@@ -131,12 +189,13 @@ final class ResultView extends JPanel {
         String text = content();
         long bytes = text.getBytes(StandardCharsets.UTF_8).length;
         TextTools.Stats stats = TextTools.stats(text);
-        values[0].setText(size(item.bytes()));
-        values[1].setText(size(bytes));
+        values[0].setText(item.media() ? item.length() : size(item.bytes()));
+        values[1].setText(item.media() ? String.format("≈ %,d", originalTokens) : size(bytes));
         values[2].setText(String.format("%,d", stats.words()));
         values[3].setText(String.format("%,d", stats.characters()));
         values[4].setText(String.format("≈ %,d", stats.tokens()));
-        values[5].setText(item.bytes() == 0 ? "—" : String.format("%.1f %%", 100.0 * (1 - bytes / (double) item.bytes())));
+        if (item.media()) values[5].setText(String.format("%+,d", stats.tokens() - originalTokens));
+        else values[5].setText(item.bytes() == 0 ? "—" : String.format("%.1f %%", 100.0 * (1 - bytes / (double) item.bytes())));
         values[6].setText(String.format("%.2f s", item.millis() / 1000.0));
     }
 
@@ -149,7 +208,8 @@ final class ResultView extends JPanel {
         edit.setSelected(area == editor);
         raw.setSelected(area == source);
         preview.setSelected(area == rendered);
-        message.setText(area == source ? "Texto extraído original" : " ");
+        if (timestamps != null) timestamps.setEnabled(area == editor);
+        message.setText(area == source ? "Texto original" : " ");
         stats();
     }
 
@@ -180,13 +240,17 @@ final class ResultView extends JPanel {
 
     private void save() {
         if (controller.busy()) return;
-        JComboBox<Format> format = style.combo(Format.values());
-        format.setSelectedItem(active == source ? Format.MARKDOWN : item.format());
+        JComboBox<Format> format = style.combo(item.media() ? Format.values() : Format.textFormats());
+        format.setSelectedItem(active == source && !item.media() ? Format.MARKDOWN : item.format());
         int action = JOptionPane.showOptionDialog(owner, format, "Formato de la copia", JOptionPane.OK_CANCEL_OPTION,
                 JOptionPane.PLAIN_MESSAGE, null, new String[]{"Elegir carpeta", "Cancelar"}, "Elegir carpeta");
         if (action != 0) return;
         Path folder = owner.pickFolder(item.result().getParent());
-        if (folder != null) controller.saveAs(item, folder, (Format) format.getSelectedItem(), content());
+        if (folder != null) {
+            Format selected = (Format) format.getSelectedItem();
+            String data = active == source && selected.subtitles() ? transcript.text(false, false) : content();
+            controller.saveAs(item, folder, selected, data);
+        }
     }
 
     void saved(Entry entry) {
@@ -204,6 +268,7 @@ final class ResultView extends JPanel {
         editor.setEditable(ready);
         for (JButton b : List.of(preview, edit, copy, fragment)) b.setEnabled(ready);
         raw.setEnabled(ready && original != null);
+        if (timestamps != null) timestamps.setEnabled(ready && active == editor);
     }
 
     private void fragments() {

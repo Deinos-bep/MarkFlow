@@ -47,7 +47,7 @@ public final class Icons {
 
     enum Glyph {
         CONVERT, HISTORY, SETTINGS, UPLOAD, FOLDER, PLUS, CLOSE, ARROW, COPY, SAVE, SEARCH, BACK, CHECK,
-        SHIELD, SPARK, DOCUMENT, SUN, MOON, DOWN, NEXT, PREVIOUS, DELETE, OPEN, STOP
+        SHIELD, SPARK, DOCUMENT, SUN, MOON, DOWN, NEXT, PREVIOUS, DELETE, OPEN, STOP, WAVE, VIDEO, PLAY
     }
 
     static Icon icon(Glyph glyph, int size, Color tint) {
@@ -76,6 +76,19 @@ public final class Icons {
 
     private static void draw(Graphics2D g, Glyph glyph) {
         switch (glyph) {
+            case WAVE -> {
+                line(g, 2, 10, 2, 14);
+                line(g, 6, 6, 6, 18);
+                line(g, 10, 3, 10, 21);
+                line(g, 14, 8, 14, 16);
+                line(g, 18, 5, 18, 19);
+                line(g, 22, 10, 22, 14);
+            }
+            case VIDEO -> {
+                g.drawRoundRect(2, 5, 14, 14, 4, 4);
+                line(g, 16, 10, 22, 7, 22, 17, 16, 14);
+            }
+            case PLAY -> g.fillPolygon(new int[]{6, 20, 6}, new int[]{3, 12, 21}, 3);
             case CONVERT -> {
                 line(g, 3, 7, 20, 7, 16, 3);
                 line(g, 20, 7, 16, 11);

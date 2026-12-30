@@ -1,17 +1,25 @@
-## MarkFlow 1.0.0
+## MarkFlow 1.1.0
 
-Primera versión para Windows 11. Convierte documentos por lotes a Markdown o texto plano con Microsoft MarkItDown. Incluye editor, vista previa, búsqueda, historial local, estadísticas y fragmentos por tokens estimados. La aplicación conserva el texto original extraído y evita sobrescribir archivos existentes.
+**Documentos** conserva la conversión con Microsoft MarkItDown y su acento violeta. **Audio y video** incorpora una cola independiente con acento coral y transcripción local mediante Whisper.cpp y FFmpeg. Cambia de pantalla desde la barra lateral de la misma ventana. El historial compartido conserva los registros anteriores y permite filtrar por tipo.
 
-**Instalación** · Descarga `MarkFlow-Setup-1.0.0.exe` y comprueba su SHA-256 con el archivo adjunto. Requiere Java 21 o posterior, .NET Framework 4.8 o posterior y MarkItDown instalado por separado. Si ya tienes MarkItDown, puedes seleccionarlo en Configuración. Para instalarlo desde cero, sigue la [guía en español](https://github.com/Johab-Fuel/MarkFlow/blob/main/README.md#instalación).
+- Transcribe varios archivos con selección de modelo, idioma, contexto opcional y progreso por etapa.
+- Edita, busca, copia el texto completo o por fragmentos y compara los tokens estimados antes y después.
+- Reproduce desde una marca de tiempo con FFplay y exporta TXT, Markdown, SRT o VTT.
 
-**Alcance de las pruebas** · Se probaron documentos sintéticos en un equipo Windows 11 con Java 21 y MarkItDown 0.1.9. El lote incluyó PDF, DOCX, XLSX, PPTX, HTML y TXT. Un PDF dañado y un TXT vacío produjeron los errores previstos. La instalación en otros equipos queda sin comprobar.
+**Instalación** · Cierra MarkFlow y ejecuta `MarkFlow-Setup-1.1.0.exe` en Windows 11 con Java 21 o posterior. Comprueba el SHA-256 con el archivo adjunto. El instalador actualiza la aplicación en la misma carpeta y mantiene un único acceso directo llamado MarkFlow en el escritorio. Conserva las preferencias y el historial. Los conversores y modelos se instalan aparte. Consulta la [guía en español](https://github.com/Deinos-bep/MarkFlow/blob/main/README.md#audio-y-video).
+
+**Pruebas** · En un equipo Windows 11 se probaron seis formatos de documento con MarkItDown 0.1.9 y grabaciones WAV, MP3, M4A, MP4 y MOV con Whisper.cpp 1.9.5-dev, Small en CPU y FFmpeg 9.0.2. Se verificaron ambos temas, los filtros, la cancelación y las exportaciones. La aceleración GPU y otros equipos quedan sin comprobar.
 
 ---
 
-First Windows 11 release. Batch-convert documents to Markdown and plain text with Microsoft MarkItDown. Includes editing, preview, search, local history, statistics and estimated-token chunks. MarkFlow preserves the original extraction and avoids overwriting existing files.
+**Documents** retains Microsoft MarkItDown conversion and its violet accent. **Audio y video** adds an independent coral-accented queue for local transcription using Whisper.cpp and FFmpeg. Switch modules from the sidebar in the same window. Shared history retains previous records and supports type filters.
 
-**Installation** · Download `MarkFlow-Setup-1.0.0.exe` and compare its SHA-256 with the attached checksum. Requires Java 21 or later, .NET Framework 4.8 or later and a separate MarkItDown installation. Select your existing executable in Settings or follow the [English installation guide](https://github.com/Johab-Fuel/MarkFlow/blob/main/README.en.md#installation).
+- Transcribe batches with model selection, language, optional context and stage progress.
+- Edit, search, copy full text or chunks and compare estimated tokens before and after cleanup.
+- Play from a timestamp with FFplay and export TXT, Markdown, SRT or VTT.
 
-**Test scope** · Synthetic documents were tested on one Windows 11 computer with Java 21 and MarkItDown 0.1.9. PDF, DOCX, XLSX, PPTX, HTML and TXT conversions succeeded. A damaged PDF and an empty TXT produced the expected errors. Other computers have not been tested.
+**Installation** · Close MarkFlow and run `MarkFlow-Setup-1.1.0.exe` on Windows 11 with Java 21 or later. Verify the SHA-256 against the attached checksum. The installer updates the app in place and keeps one desktop shortcut named MarkFlow. Settings and history are preserved. Install the conversion tools and models separately. See the [English guide](https://github.com/Deinos-bep/MarkFlow/blob/main/README.en.md#audio-and-video).
 
-Developed by Edison Johab Fuel Casagallo. Independent MIT-licensed project, not an official Microsoft application.
+**Testing** · One Windows 11 computer was used to test six document formats with MarkItDown 0.1.9 and WAV, MP3, M4A, MP4 and MOV with Whisper.cpp 1.9.5-dev, Small on CPU and FFmpeg 9.0.2. Both themes, filters, cancellation and exports were checked. GPU acceleration and other computers have not been tested.
+
+Developed by Edison Johab Fuel Casagallo. Independent MIT-licensed project.

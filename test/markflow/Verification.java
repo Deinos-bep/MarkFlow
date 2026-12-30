@@ -29,6 +29,7 @@ public final class Verification {
             List<ProcessHandle> initial = ProcessHandle.current().descendants().toList();
             text();
             LocalStore store = new LocalStore(ROOT.resolve("datos"));
+            legacyHistory();
             check(Files.isRegularFile(EXE), "Configura MARKITDOWN_EXE o añade markitdown.exe a PATH");
             Settings options = new Settings(EXE, OUTPUT, Format.MARKDOWN, Theme.DARK,
                     new Options(true, true, true, true, true, true, true, 2));
@@ -53,8 +54,9 @@ public final class Verification {
             edt(() -> {
                 click("Guardar cambios");
                 click("Ir a Historial");
-                click("Ir a Convertir");
+                click("Ir a Documentos");
             });
+            if (System.getenv("MARKFLOW_SAMPLE") != null) media(store);
             openDialog("Optimizar para IA");
             edt(() -> find(dialog(), JButton.class, "Aplicar").doClick(0));
             openDialog("Seleccionar archivos");
@@ -140,7 +142,7 @@ public final class Verification {
             byte[] before = Files.readAllBytes(FIXTURES.resolve("texto.txt"));
             edt(() -> {
                 check(store.entries().isEmpty() && Files.exists(OUTPUT.resolve("informe.md")), "Borrado del historial");
-                click("Ir a Convertir");
+                click("Ir a Documentos");
                 app.update(app.settings().output(FIXTURES, Format.TEXT, Options.defaults()));
                 drop("texto.txt");
                 click("Convertir");
@@ -174,7 +176,134 @@ public final class Verification {
         }
     }
 
-    private static void text() {
+    private static void legacyHistory() throws IOException {
+        Path directory = ROOT.resolve("legacy");
+        LocalStore legacy = new LocalStore(directory);
+        Entry item = Entry.queued(FIXTURES.resolve("texto.txt"), Format.TEXT);
+        legacy.save(item);
+        Path record = directory.resolve("historial").resolve(item.id() + ".properties");
+        Files.write(record, Files.readAllLines(record).stream()
+                .filter(line -> !line.startsWith("kind=") && !line.startsWith("duration=")).toList());
+        check(legacy.entries().equals(List.of(item)), "Compatibilidad del historial de 1.0");
+    }
+
+    private static void media(LocalStore store) throws Exception {
+        Path sample = Path.of(System.getenv("MARKFLOW_SAMPLE")).toAbsolutePath();
+        Path video = ROOT.resolve("video de prueba.mp4");
+        MediaSettings settings = app.settings().media();
+        check(app.catalog().missing().isEmpty(), app.catalog().missing());
+        check(app.catalog().models().stream().noneMatch(m -> m.name().startsWith("for-tests-")), "Modelos de prueba");
+        Process ffmpeg = new ProcessBuilder(settings.ffmpeg().toString(), "-v", "error", "-f", "lavfi",
+                "-i", "color=black:s=160x120:r=10", "-i", sample.toString(), "-shortest", "-c:v", "mpeg4",
+                "-c:a", "aac", video.toString()).inheritIO().start();
+        check(ffmpeg.waitFor() == 0, "Vídeo de prueba");
+        edt(() -> {
+            drop("texto.txt");
+            click("Ir a Audio y video");
+            check(app.queue().isEmpty() && find(window, JButton.class, "Convertir") == null, "Módulos independientes");
+            check(find(window, JProgressBar.class, null).getForeground().equals(new Color(0xF37651)), "Acento coral");
+            click("Modo claro");
+            check(app.settings().theme() == Theme.LIGHT && app.media(), "Tema claro de audio");
+            click("Modo oscuro");
+            check(app.media() && find(window, JButton.class, "Transcribir") != null, "Tema oscuro de audio");
+            MediaSettings media = app.settings().media();
+            app.update(app.settings().media(new MediaSettings(media.whisper(), media.models(), media.ffmpeg(),
+                    "", "en", false, true, true, 12, Format.TEXT)));
+            drop(sample.toString(), video.toString());
+        });
+        waitFor(() -> !app.busy());
+        edt(() -> {
+            check(app.queue().size() == 2, "Selección múltiple de audio");
+            check(app.queue().getFirst().kind() == Entry.Kind.AUDIO && app.queue().getLast().kind() == Entry.Kind.VIDEO,
+                    "Detección de pistas");
+            check(app.queue().stream().allMatch(e -> e.duration() > 0), "Duración de grabaciones");
+            click("Ir a Documentos");
+            check(app.queue().size() == 1 && find(window, JButton.class, "Transcribir") == null, "Cola de documentos");
+            check(!find(window, JProgressBar.class, null).getForeground().equals(new Color(0xF37651)), "Acento violeta");
+            click("Vaciar lista");
+            click("Ir a Audio y video");
+            check(app.queue().size() == 2, "Cola de transcripción");
+            find(window, JTextField.class, null).setText("Americans");
+            click("Transcribir");
+        });
+        waitFor(() -> !app.busy());
+        edt(() -> {
+            for (Entry e : app.queue()) {
+                System.out.println(e.kind() + " " + e.state() + " " + e.message());
+                check(e.state() == Entry.State.DONE, "Transcripción " + e.message());
+                check(Files.readString(e.result()).contains("["), "Marcas de tiempo");
+                check(Files.size(store.original(e.id())) > 0 && Files.size(store.timings(e.id())) > 0, "Original y subtítulos");
+            }
+            check(store.entries().equals(app.history()), "Historial multimedia");
+            click("Ver resultado");
+        });
+        waitFor(() -> !app.busy());
+        edt(() -> {
+            click("Original");
+            click("Texto optimizado");
+            var checkbox = find(window, JCheckBox.class, null);
+            checkbox.doClick(0);
+            var area = find(window, JTextArea.class, null);
+            check(!area.getText().startsWith("["), "Eliminar marcas");
+            checkbox.doClick(0);
+            check(area.getText().startsWith("["), "Recuperar marcas");
+            click("Copiar todo");
+            check(clipboard.getData(DataFlavor.stringFlavor).equals(area.getText()), "Copiar transcripción");
+            click("Modo claro");
+            check(find(window, JTextArea.class, null).getText().equals(area.getText()), "Conservar editor al cambiar de tema");
+            click("Modo oscuro");
+            click("Reproducir desde la marca");
+        });
+        waitFor(() -> running("ffplay.exe"));
+        edt(() -> click("Detener reproducción"));
+        waitFor(() -> !running("ffplay.exe"));
+        openDialog("Fragmentos");
+        edt(() -> {
+            JDialog fragments = dialog();
+            find(fragments, JButton.class, "Copiar fragmento").doClick(0);
+            check(TextTools.stats((String) clipboard.getData(DataFlavor.stringFlavor)).tokens() <= 12, "Fragmentos de voz");
+            fragments.dispose();
+        });
+        for (Format format : List.of(Format.SRT, Format.VTT, Format.MARKDOWN)) {
+            edt(() -> app.saveAs(app.queue().getFirst(), OUTPUT, format, find(window, JTextArea.class, null).getText()));
+            waitFor(() -> !app.busy());
+            Path exported = OUTPUT.resolve(sample.getFileName().toString().replaceFirst("\\.[^.]+$", "") + format.extension);
+            String text = Files.readString(exported);
+            check(format == Format.VTT ? text.startsWith("WEBVTT") : format == Format.SRT ? text.contains(" --> ")
+                    : text.startsWith("["), "Exportación " + format);
+        }
+        edt(() -> {
+            click("Volver");
+            click("Ir a Historial");
+            var filter = find(window, JComboBox.class, null);
+            var history = find(window, JTable.class, null);
+            for (int index = 0; index < 4; index++) {
+                filter.setSelectedIndex(index);
+                check(history.getRowCount() == (index == 0 ? 2 : index == 1 ? 0 : 1), "Filtro " + index);
+            }
+            filter.setSelectedIndex(0);
+            click("Ir a Audio y video");
+            click("Transcribir");
+        });
+        waitFor(() -> running("whisper-cli.exe"));
+        edt(() -> click("Cancelar"));
+        waitFor(() -> !app.busy() && !running("whisper-cli.exe"));
+        edt(() -> {
+            check(app.queue().stream().allMatch(e -> e.state() == Entry.State.CANCELLED), "Cancelar transcripción");
+            app.clearHistory();
+            click("Ir a Documentos");
+        });
+    }
+
+    private static boolean running(String exe) {
+        return ProcessHandle.current().descendants().anyMatch(p ->
+                p.info().command().orElse("").toLowerCase().endsWith(exe));
+    }
+
+    private static void text() throws IOException {
+        Transcript transcript = Transcript.parse("1\r\n00:00:01,000 --> 00:00:03,220\r\n  texto   de prueba\r\n\r\n");
+        check(transcript.text(true, false).equals("texto de prueba"), "Limpieza de voz");
+        check(transcript.subtitles("Corrección", true).contains("00:00:01.000 --> 00:00:03.220"), "VTT");
         String original = "# Título\n\n\nA  B\u200b\n| a | b |\n| --- | --- |\n| 1 | 2 |\n~~~\n  código  \n~~~";
         Options options = new Options(true, true, true, true, true, true, true, 3);
         String result = TextTools.optimize(original, options, false);

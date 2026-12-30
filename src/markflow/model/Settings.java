@@ -2,9 +2,15 @@ package markflow.model;
 
 import java.nio.file.Path;
 
-public record Settings(Path executable, Path folder, Format format, Theme theme, Options options) {
+public record Settings(Path executable, Path folder, Format format, Theme theme, Options options, MediaSettings media) {
+    public Settings(Path executable, Path folder, Format format, Theme theme, Options options) {
+        this(executable, folder, format, theme, options, MediaSettings.defaults());
+    }
     public enum Format {
-        MARKDOWN("Markdown (.md)", ".md"), TEXT("Texto plano (.txt)", ".txt");
+        MARKDOWN("Markdown (.md)", ".md"), TEXT("Texto plano (.txt)", ".txt"),
+        SRT("Subtítulos (.srt)", ".srt"), VTT("Subtítulos (.vtt)", ".vtt");
+        public static Format[] textFormats() { return new Format[]{MARKDOWN, TEXT}; }
+        public boolean subtitles() { return this == SRT || this == VTT; }
         private final String label;
         public final String extension;
         Format(String label, String extension) {
@@ -35,6 +41,10 @@ public record Settings(Path executable, Path folder, Format format, Theme theme,
     }
 
     public Settings output(Path folder, Format format, Options options) {
-        return new Settings(executable, folder, format, theme, options);
+        return new Settings(executable, folder, format, theme, options, media);
+    }
+
+    public Settings media(MediaSettings next) {
+        return new Settings(executable, folder, format, theme, options, next);
     }
 }

@@ -31,7 +31,15 @@ public final class Conversion {
         }
     }
 
-    private void checkCancelled() {
+    Process start(ProcessBuilder builder) throws IOException {
+        synchronized (lock) {
+            checkCancelled();
+            running = builder.start();
+            return running;
+        }
+    }
+
+    void checkCancelled() {
         if (cancelled) throw new CancellationException();
     }
 
@@ -64,10 +72,7 @@ public final class Conversion {
             env.put("NO_PROXY", "");
             env.put("HTTPS_PROXY", "http://127.0.0.1:1");
             env.put("HTTP_PROXY", "http://127.0.0.1:1");
-            synchronized (lock) {
-                checkCancelled();
-                running = builder.start();
-            }
+            start(builder);
             if (source == null && !running.waitFor(20, TimeUnit.SECONDS)) {
                 cancel();
                 throw new IOException("MarkItDown tardó demasiado en responder.");
@@ -78,22 +83,26 @@ public final class Conversion {
             if (code != 0) throw new IOException(error(logText));
             return logText.strip();
         } finally {
-            synchronized (lock) {
-                if (running != null && running.isAlive()) cancel();
-                running = null;
-            }
-            for (ProcessHandle child : children) {
-                if (child.isAlive()) {
-                    try {
-                        child.onExit().get(5, TimeUnit.SECONDS);
-                    } catch (ExecutionException | TimeoutException ex) {
-                        child.destroyForcibly();
-                    }
-                }
-            }
+            finishProcess();
             Files.deleteIfExists(log);
             Files.deleteIfExists(guard);
             Files.deleteIfExists(temp);
+        }
+    }
+
+    void finishProcess() throws InterruptedException {
+        synchronized (lock) {
+            if (running != null && running.isAlive()) cancel();
+            running = null;
+        }
+        for (ProcessHandle child : children) {
+            if (child.isAlive()) {
+                try {
+                    child.onExit().get(5, TimeUnit.SECONDS);
+                } catch (ExecutionException | TimeoutException ex) {
+                    child.destroyForcibly();
+                }
+            }
         }
     }
 

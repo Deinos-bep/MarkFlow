@@ -18,9 +18,15 @@ import markflow.view.Icons.Glyph;
 import static markflow.view.Style.*;
 
 public final class Window extends JFrame {
-    private enum Page { CONVERT, HISTORY, SETTINGS, RESULT }
+    private enum Page { CONVERT, MEDIA, HISTORY, SETTINGS, RESULT }
     private final AppController controller;
-    private Style style;
+    private Style style, coral;
+    private MediaPanel media;
+    private JButton mediaNav;
+    private Page lastModule = Page.CONVERT;
+    private JComboBox<String> filters;
+    private JTextField whisper, models, ffmpeg;
+    private JLabel tools;
     private Page page = Page.CONVERT;
     private Page previous;
     private JPanel body;
@@ -36,7 +42,7 @@ public final class Window extends JFrame {
     private final Timer feedbackTimer = new Timer(4500, e -> feedback.setText(" "));
     private final TransferHandler dropHandler = new TransferHandler() {
         @Override public boolean canImport(TransferSupport support) {
-            return !controller.busy() && page == Page.CONVERT && support.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
+            return !controller.busy() && (page == Page.CONVERT || page == Page.MEDIA) && support.isDataFlavorSupported(DataFlavor.javaFileListFlavor);
         }
 
         @Override public boolean importData(TransferSupport support) {
@@ -90,16 +96,25 @@ public final class Window extends JFrame {
     }
 
     public void rebuild() {
+        String prompt = media == null ? "" : media.prompt();
         style = new Style(dark());
+        coral = new Style(style.dark, true);
         JPanel root = new JPanel(new BorderLayout());
         root.setBackground(style.bg);
         root.add(sidebar(), BorderLayout.WEST);
         body = panel(new CardLayout());
         body.setBorder(padding(26, 32));
         body.add(conversionPage(), Page.CONVERT.name());
+        media = new MediaPanel(this, controller, coral);
+        media.prompt(prompt);
+        body.add(media, Page.MEDIA.name());
         body.add(historyPage(), Page.HISTORY.name());
         body.add(settingsPage(), Page.SETTINGS.name());
         root.add(body);
+        if (result != null) {
+            result = result.rebuild(result.item().media() ? coral : style);
+            body.add(result, Page.RESULT.name());
+        }
         setContentPane(root);
         showPage(page);
         revalidate();
@@ -107,7 +122,10 @@ public final class Window extends JFrame {
     }
 
     private JButton navigation(String text, Glyph icon, Page target) {
-        JButton button = style.button(text, icon, false, () -> navigate(target));
+        Style palette = target == Page.MEDIA ? coral : style;
+        JButton button = palette.button(text, icon, false, () -> navigate(target));
+        if (target == Page.MEDIA || target == Page.CONVERT)
+            button.setIcon(Icons.icon(icon, 18, palette.accent));
         button.setName("Ir a " + text);
         button.setHorizontalAlignment(SwingConstants.LEFT);
         button.setMaximumSize(new Dimension(200, 46));
@@ -124,10 +142,11 @@ public final class Window extends JFrame {
         brand.setIcon(new ImageIcon(Icons.logo(36)));
         brand.setIconTextGap(10);
         brand.setBorder(padding(0, 8));
-        convertNav = navigation("Convertir", Glyph.CONVERT, Page.CONVERT);
+        convertNav = navigation("Documentos", Glyph.DOCUMENT, Page.CONVERT);
+        mediaNav = navigation("Audio y video", Glyph.WAVE, Page.MEDIA);
         historyNav = navigation("Historial", Glyph.HISTORY, Page.HISTORY);
         settingsNav = navigation("Configuración", Glyph.SETTINGS, Page.SETTINGS);
-        side.add(stack(brand, gap(34), convertNav, gap(6), historyNav, gap(6), settingsNav), BorderLayout.NORTH);
+        side.add(stack(brand, gap(34), convertNav, gap(6), mediaNav, gap(6), historyNav, gap(6), settingsNav), BorderLayout.NORTH);
         JLabel local = style.hint("Procesamiento local");
         local.setIcon(Icons.icon(Glyph.SHIELD, 17, style.success));
         local.setIconTextGap(7);
@@ -135,7 +154,7 @@ public final class Window extends JFrame {
         theme = style.button(style.dark ? "Modo claro" : "Modo oscuro", style.dark ? Glyph.SUN : Glyph.MOON, false, () -> {
             Settings s = controller.settings();
             controller.update(new Settings(s.executable(), s.folder(), s.format(),
-                    style.dark ? Theme.LIGHT : Theme.DARK, s.options()));
+                    style.dark ? Theme.LIGHT : Theme.DARK, s.options(), s.media()));
         });
         theme.putClientProperty("flat", true);
         theme.setHorizontalAlignment(SwingConstants.LEFT);
@@ -150,6 +169,7 @@ public final class Window extends JFrame {
     private void navigate(Page target) {
         if (page == target || controller.busy() || !leaveResult()) return;
         if (page == Page.RESULT) {
+            controller.stopPlayback();
             body.remove(result);
             result = null;
         }
@@ -158,6 +178,10 @@ public final class Window extends JFrame {
 
     private void showPage(Page target) {
         page = target;
+        if (page == Page.CONVERT || page == Page.MEDIA) {
+            lastModule = page;
+            controller.selectModule(page == Page.MEDIA);
+        }
         ((CardLayout) body.getLayout()).show(body, page.name());
         if (page == Page.SETTINGS) fillSettings();
         refresh();
@@ -169,37 +193,9 @@ public final class Window extends JFrame {
         feedback.setForeground(style.accent);
         JPanel header = horizontal(style.title("Convertir documentos"), feedback);
         select = style.button("Seleccionar archivos", Glyph.PLUS, false, this::pickFiles);
-        JPanel drop = new JPanel(new GridBagLayout()) {
-            @Override protected void paintComponent(Graphics source) {
-                Graphics2D g = (Graphics2D) source.create();
-                Icons.smooth(g);
-                g.setColor(style.card);
-                g.fillRoundRect(0, 0, getWidth(), getHeight(), 20, 20);
-                g.setColor(style.dark ? style.accent : new Color(0xB7AEF3));
-                g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1, new float[]{5, 5}, 0));
-                g.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 20, 20);
-                g.dispose();
-            }
-        };
-        drop.setOpaque(false);
-        drop.setTransferHandler(dropHandler);
-        drop.setPreferredSize(new Dimension(0, 144));
-        JLabel upload = new JLabel(Icons.icon(Glyph.UPLOAD, 28, style.accent)) {
-            @Override protected void paintComponent(Graphics g) {
-                Graphics2D copy = (Graphics2D) g.create();
-                Icons.smooth(copy);
-                copy.setColor(style.soft);
-                copy.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
-                copy.dispose();
-                super.paintComponent(g);
-            }
-        };
-        upload.setPreferredSize(new Dimension(56, 56));
-        JPanel caption = stack(style.heading("Arrastra tus archivos aquí"), gap(6),
-                style.hint("PDF, Word, Excel, PowerPoint, HTML y más"));
-        drop.add(row(upload, gap(18), caption, gap(40), select));
+        JPanel drop = dropArea(style, select, "PDF, Word, Excel, PowerPoint, HTML y más", 144);
         content.add(stack(header, gap(20), drop, gap(18), outputPanel()), BorderLayout.NORTH);
-        queue = new FileTable(false);
+        queue = new FileTable(false, style);
         queue.setTransferHandler(dropHandler);
         count = style.heading("Archivos");
         remove = style.iconButton(Glyph.CLOSE, "Quitar seleccionado", () -> controller.remove(queue.getSelectedRow()));
@@ -225,9 +221,42 @@ public final class Window extends JFrame {
         return content;
     }
 
+    JPanel dropArea(Style style, JButton select, String formats, int height) {
+        JPanel drop = new JPanel(new GridBagLayout()) {
+            @Override protected void paintComponent(Graphics source) {
+                Graphics2D g = (Graphics2D) source.create();
+                Icons.smooth(g);
+                g.setColor(style.card);
+                g.fillRoundRect(0, 0, getWidth(), getHeight(), 20, 20);
+                g.setColor(style.media ? style.primary : style.dark ? style.accent : new Color(0xB7AEF3));
+                g.setStroke(new BasicStroke(1.3f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND, 1, new float[]{5, 5}, 0));
+                g.drawRoundRect(1, 1, getWidth() - 3, getHeight() - 3, 20, 20);
+                g.dispose();
+            }
+        };
+        drop.setOpaque(false);
+        drop.setTransferHandler(dropHandler);
+        drop.setPreferredSize(new Dimension(0, height));
+        JLabel upload = new JLabel(Icons.icon(Glyph.UPLOAD, 28, style.accent)) {
+            @Override protected void paintComponent(Graphics g) {
+                Graphics2D copy = (Graphics2D) g.create();
+                Icons.smooth(copy);
+                copy.setColor(style.soft);
+                copy.fillRoundRect(0, 0, getWidth(), getHeight(), 18, 18);
+                copy.dispose();
+                super.paintComponent(g);
+            }
+        };
+        upload.setPreferredSize(new Dimension(56, 56));
+        JPanel caption = stack(style.heading("Arrastra tus archivos aquí"), gap(6),
+                style.hint(formats));
+        drop.add(row(upload, gap(18), caption, gap(40), select));
+        return drop;
+    }
+
     private JPanel outputPanel() {
         JPanel options = style.card(new BorderLayout(18, 0), 16);
-        formats = style.combo(Format.values());
+        formats = style.combo(Format.textFormats());
         formats.addActionListener(e -> {
             Format format = (Format) formats.getSelectedItem();
             Settings s = controller.settings();
@@ -254,24 +283,31 @@ public final class Window extends JFrame {
 
     private JPanel historyPage() {
         JPanel content = panel(new BorderLayout(0, 22));
-        history = new FileTable(true);
+        history = new FileTable(true, style);
+        filters = style.combo(new String[]{"Todos", "Documentos", "Audio", "Video"});
+        filters.addActionListener(e -> refreshHistory());
         clearHistory = style.button("Borrar historial", Glyph.DELETE, false, () -> {
             if (confirm("¿Borrar el historial y las copias internas del texto original? Los archivos exportados se conservarán."))
                 controller.clearHistory();
         });
         openHistory = style.button("Ver resultado", Glyph.OPEN, true, () -> openSelected(history));
-        content.add(horizontal(style.title("Historial"), row(clearHistory, gap(10), openHistory)), BorderLayout.NORTH);
+        content.add(horizontal(style.title("Historial"), row(filters, gap(10), clearHistory, gap(10), openHistory)), BorderLayout.NORTH);
         JPanel list = style.card(new BorderLayout(), 18);
         list.add(style.scroll(history));
         content.add(list);
         return content;
     }
 
+    private void refreshHistory() {
+        int filter = filters.getSelectedIndex();
+        history.update(controller.history().stream().filter(e -> filter == 0 || e.kind().ordinal() == filter - 1).toList());
+    }
+
     private JPanel settingsPage() {
-        JPanel content = panel(new BorderLayout(0, 22));
+        JPanel content = panel(new BorderLayout(0, 14));
         content.add(style.title("Configuración"), BorderLayout.NORTH);
         themes = style.combo(Theme.values());
-        defaultFormat = style.combo(Format.values());
+        defaultFormat = style.combo(Format.textFormats());
         defaultFolder = style.field(30);
         executable = style.field(30);
         verify = style.button("Verificar", Glyph.CHECK, false, () -> {
@@ -289,25 +325,81 @@ public final class Window extends JFrame {
             Path selected = pickFolder(controller.settings().folder());
             if (selected != null) defaultFolder.setText(selected.toString());
         });
-        JPanel panel = style.card(new BorderLayout(), 24);
-        panel.add(stack(style.heading("MarkItDown"), gap(12), style.hint("Ruta del ejecutable"), gap(6),
-                horizontal(executable, row(browse, gap(8), verify)), gap(10), version, gap(28),
-                style.heading("Preferencias"), gap(12), style.hint("Carpeta de salida predeterminada"), gap(6),
-                horizontal(defaultFolder, browseFolder), gap(18),
-                horizontal(stack(style.hint("Formato de salida"), gap(6), defaultFormat),
-                        stack(style.hint("Tema"), gap(6), themes))), BorderLayout.NORTH);
-        content.add(panel);
+        whisper = style.field(24);
+        models = style.field(24);
+        ffmpeg = style.field(24);
+        tools = style.hint(" ");
+        JButton scan = style.button("Detectar", Glyph.SEARCH, false, () -> {
+            MediaSettings defaults = MediaSettings.defaults();
+            fillTools(defaults);
+            showTools(markflow.service.MediaCatalog.scan(defaults));
+        });
+        JPanel panel = style.card(new BorderLayout(), 18);
+        panel.add(stack(style.heading("MarkItDown"), gap(6),
+                horizontal(executable, row(browse, gap(8), verify)), gap(5), version, gap(14),
+                horizontal(style.heading("Audio y video"), scan), gap(6),
+                toolRow("Whisper.cpp", whisper, false), gap(6), toolRow("Modelos", models, true), gap(6),
+                toolRow("FFmpeg", ffmpeg, false), gap(6), tools, gap(14),
+                style.heading("Preferencias"), gap(6), style.hint("Carpeta de salida predeterminada"), gap(5),
+                horizontal(defaultFolder, browseFolder), gap(10),
+                horizontal(stack(style.hint("Formato de documentos"), gap(5), defaultFormat),
+                        stack(style.hint("Tema"), gap(5), themes))), BorderLayout.NORTH);
+        JScrollPane scroll = style.scroll(panel);
+        scroll.getViewport().setBackground(style.bg);
+        content.add(scroll);
         saveSettings = style.button("Guardar cambios", Glyph.CHECK, true, () -> {
             Path exe = path(executable);
             Path destination = path(defaultFolder);
-            if (exe != null && destination != null) {
+            Path cli = path(whisper);
+            Path directory = path(models);
+            Path converter = path(ffmpeg);
+            if (exe != null && destination != null && cli != null && directory != null && converter != null) {
+                MediaSettings paths = controller.settings().media().paths(cli, directory, converter);
                 controller.update(new Settings(exe, destination, (Format) defaultFormat.getSelectedItem(),
-                        (Theme) themes.getSelectedItem(), controller.settings().options()));
-                navigate(Page.CONVERT);
+                        (Theme) themes.getSelectedItem(), controller.settings().options(), paths));
+                showPage(lastModule);
             }
         });
         content.add(horizontal(style.hint("Los ajustes se guardan en este equipo."), saveSettings), BorderLayout.SOUTH);
         return content;
+    }
+
+    private JPanel toolRow(String label, JTextField field, boolean folder) {
+        JLabel heading = style.hint(label);
+        heading.setPreferredSize(new Dimension(104, 34));
+        JPanel row = horizontal(field, style.iconButton(Glyph.FOLDER, "Buscar " + label, () -> {
+            Path current = path(field);
+            if (current == null) return;
+            if (folder) {
+                Path selected = pickFolder(current);
+                if (selected != null) field.setText(selected.toString());
+            } else {
+                JFileChooser chooser = chooser(current.getParent());
+                chooser.setFileFilter(new FileNameExtensionFilter("Ejecutables de Windows", "exe"));
+                if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
+                    field.setText(chooser.getSelectedFile().getAbsolutePath());
+            }
+        }));
+        row.add(heading, BorderLayout.WEST);
+        return row;
+    }
+
+    private void fillTools(MediaSettings settings) {
+        whisper.setText(settings.whisper().toString());
+        models.setText(settings.models().toString());
+        ffmpeg.setText(settings.ffmpeg().toString());
+    }
+
+    private void showTools(markflow.service.MediaCatalog catalog) {
+        int number = catalog.models().size();
+        String summary = "Whisper " + (catalog.whisper() ? "disponible" : "ausente")
+                + " · " + number + (number == 1 ? " modelo" : " modelos")
+                + " · FFmpeg " + (catalog.ffmpeg() ? "listo" : "ausente")
+                + " · FFprobe " + (catalog.probe() ? "listo" : "ausente")
+                + " · FFplay " + (catalog.player() ? "listo" : "opcional");
+        tools.setText(summary);
+        tools.setToolTipText(catalog.missing().isEmpty() ? summary : catalog.missing());
+        tools.setForeground(catalog.missing().isEmpty() ? style.success : style.error);
     }
 
     private void fillSettings() {
@@ -316,13 +408,16 @@ public final class Window extends JFrame {
         defaultFolder.setText(s.folder().toString());
         defaultFormat.setSelectedItem(s.format());
         themes.setSelectedItem(s.theme());
+        fillTools(s.media());
+        controller.refreshCatalog();
+        showTools(controller.catalog());
     }
 
     private Path path(JTextField field) {
         try {
             Path path = Path.of(field.getText().strip());
             if (path.isAbsolute() && path.getParent() != null) return path;
-            if (path.isAbsolute() && field == defaultFolder) return path;
+            if (path.isAbsolute() && (field == defaultFolder || field == models)) return path;
         } catch (InvalidPathException ex) {
             // Mostrar el mismo aviso para rutas incompletas y caracteres no válidos.
         }
@@ -381,7 +476,7 @@ public final class Window extends JFrame {
         return chooser;
     }
 
-    private void pickFiles() {
+    void pickFiles() {
         JFileChooser chooser = chooser(Path.of(System.getProperty("user.home")));
         chooser.setMultiSelectionEnabled(true);
         if (chooser.showOpenDialog(this) == JFileChooser.APPROVE_OPTION)
@@ -396,14 +491,14 @@ public final class Window extends JFrame {
         return null;
     }
 
-    private void openSelected(FileTable table) {
+    void openSelected(FileTable table) {
         int index = table.getSelectedRow();
         if (index != -1) controller.open(table.items.get(index));
     }
 
-    public void result(Entry item, String text, String original) {
+    public void result(Entry item, String text, String original, Transcript transcript) {
         previous = page;
-        result = new ResultView(this, controller, style, item, text, original, () -> navigate(previous));
+        result = new ResultView(this, controller, item.media() ? coral : style, item, text, original, transcript, () -> navigate(previous));
         body.add(result, Page.RESULT.name());
         showPage(Page.RESULT);
     }
@@ -415,8 +510,9 @@ public final class Window extends JFrame {
     public void refresh() {
         boolean ready = !controller.busy();
         Settings s = controller.settings();
-        queue.update(controller.queue());
-        history.update(controller.history());
+        if (controller.media()) media.refresh();
+        else queue.update(controller.queue());
+        refreshHistory();
         count.setText("Archivos  ·  " + queue.items.size());
         if (queue.items.isEmpty()) {
             status.setText("Selecciona archivos para empezar");
@@ -432,12 +528,13 @@ public final class Window extends JFrame {
         version.setText(controller.version());
         version.setForeground(controller.version().endsWith("Disponible") ? style.success : style.muted);
         convertNav.setSelected(page == Page.CONVERT || page == Page.RESULT && previous == Page.CONVERT);
+        mediaNav.setSelected(page == Page.MEDIA || page == Page.RESULT && previous == Page.MEDIA);
         historyNav.setSelected(page == Page.HISTORY || page == Page.RESULT && previous == Page.HISTORY);
         settingsNav.setSelected(page == Page.SETTINGS);
-        for (JComponent c : new JComponent[]{convertNav, historyNav, settingsNav, theme, select, formats,
+        for (JComponent c : new JComponent[]{convertNav, mediaNav, historyNav, settingsNav, theme, select, formats,
                 chooseFolder, optimize, verify, saveSettings}) c.setEnabled(ready);
         clear.setEnabled(ready && !queue.items.isEmpty());
-        clearHistory.setEnabled(ready && !history.items.isEmpty());
+        clearHistory.setEnabled(ready && !controller.history().isEmpty());
         convert.setEnabled(ready && !queue.items.isEmpty());
         cancel.setVisible(controller.converting());
         updateSelection();
@@ -445,12 +542,13 @@ public final class Window extends JFrame {
     }
 
     private void updateSelection() {
+        if (media != null) media.selection();
         remove.setEnabled(!controller.busy() && queue.getSelectedRow() != -1);
         updateOpen(queue, open);
         updateOpen(history, openHistory);
     }
 
-    private void updateOpen(FileTable table, JButton button) {
+    void updateOpen(FileTable table, JButton button) {
         int row = table.getSelectedRow();
         Entry item = row < 0 || row >= table.items.size() ? null : table.items.get(row);
         boolean detail = item != null && !item.message().isEmpty();
@@ -459,14 +557,23 @@ public final class Window extends JFrame {
     }
 
     public void progress(int value, int maximum, String text) {
+        if (controller.media()) {
+            media.progress(value, maximum, text);
+            return;
+        }
         progress.setMaximum(maximum);
         progress.setValue(value);
         status.setText(text.isBlank() ? value + " de " + maximum + " procesados" : text);
         status.setToolTipText(status.getText());
     }
 
+    public void mediaProgress(int index, int total, int percent, String phase) {
+        if (controller.converting()) media.phase(index, total, percent, phase);
+    }
+
     public void notice(String text) {
         if (page == Page.RESULT) result.notice(text);
+        else if (page == Page.MEDIA) media.notice(text);
         else {
             feedback.setText(text);
             feedbackTimer.restart();
@@ -482,14 +589,15 @@ public final class Window extends JFrame {
                 JOptionPane.QUESTION_MESSAGE, null, new String[]{"Aceptar", "Cancelar"}, "Cancelar") == 0;
     }
 
-    private final class FileTable extends JTable {
-        private List<Entry> items = List.of();
+    final class FileTable extends JTable {
+        List<Entry> items = List.of();
         private final boolean records;
         private final String[] headings;
 
-        FileTable(boolean records) {
+        FileTable(boolean records, Style style) {
             this.records = records;
-            headings = records ? new String[]{"Archivo", "Fecha", "Formato", "Estado"}
+            headings = records ? new String[]{"Archivo", "Tipo", "Fecha", "Formato", "Estado"}
+                    : style.media ? new String[]{"Archivo", "Tipo", "Duración", "Estado"}
                     : new String[]{"Archivo", "Tipo", "Estado"};
             setModel(new AbstractTableModel() {
                 public int getRowCount() { return items.size(); }
@@ -500,8 +608,16 @@ public final class Window extends JFrame {
                     String name = item.input().getFileName().toString();
                     if (col == 0) return name;
                     if (col == headings.length - 1) return item.state();
-                    if (records) return col == 1 ? item.time().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
-                            : item.format().extension;
+                    if (records) {
+                        if (col == 1) return switch (item.kind()) {
+                            case AUDIO -> "Audio";
+                            case VIDEO -> "Video";
+                            case DOCUMENT -> "Documento";
+                        };
+                        return col == 2 ? item.time().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+                                : item.format().extension;
+                    }
+                    if (col == 2) return item.length();
                     int dot = name.lastIndexOf('.');
                     return dot < 0 ? "—" : name.substring(dot + 1).toUpperCase(java.util.Locale.ROOT);
                 }
@@ -528,17 +644,27 @@ public final class Window extends JFrame {
             });
             getColumnModel().getColumn(0).setPreferredWidth(360);
             getColumnModel().getColumn(headings.length - 1).setPreferredWidth(130);
-            if (records) getColumnModel().getColumn(1).setPreferredWidth(160);
+            if (records) {
+                getColumnModel().getColumn(1).setPreferredWidth(100);
+                getColumnModel().getColumn(2).setPreferredWidth(160);
+            }
             setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
                 @Override public Component getTableCellRendererComponent(JTable table, Object value, boolean selected,
                         boolean focus, int row, int column) {
                     super.getTableCellRendererComponent(table, value, selected, focus, row, column);
                     Entry entry = items.get(row);
                     setBorder(padding(0, 10));
-                    setIcon(column == 0 ? Icons.icon(Glyph.DOCUMENT, 18, style.accent) : null);
+                    Style palette = entry.media() ? coral : style;
+                    Glyph glyph = switch (entry.kind()) {
+                        case DOCUMENT -> Glyph.DOCUMENT;
+                        case AUDIO -> Glyph.WAVE;
+                        case VIDEO -> Glyph.VIDEO;
+                    };
+                    setIcon(column == 0 ? Icons.icon(glyph, 18, palette.accent) : null);
+                    setBackground(selected ? palette.soft : palette.card);
                     setIconTextGap(9);
                     setForeground(value == State.DONE ? style.success : value == State.ERROR ? style.error
-                            : value == State.RUNNING ? style.accent : column == 0 ? style.ink : style.muted);
+                            : value == State.RUNNING || records && column == 1 ? palette.accent : column == 0 ? style.ink : style.muted);
                     setToolTipText(entry.message().isEmpty() ? entry.input().toString() : entry.message());
                     return this;
                 }

@@ -9,21 +9,28 @@ import markflow.view.Icons.Glyph;
 
 final class Style {
     final boolean dark;
+    final boolean media;
     final Color bg, card, ink, muted, border, accent, soft, primary, success, error;
     final Font font = new Font("Segoe UI", Font.PLAIN, 14);
 
     Style(boolean dark) {
+        this(dark, false);
+    }
+
+    Style(boolean dark, boolean media) {
         this.dark = dark;
+        this.media = media;
         bg = color(0xF5F6FA, 0x171820);
         card = color(0xFFFFFF, 0x21232E);
         ink = color(0x1C2034, 0xF1F2FA);
         muted = color(0x646C80, 0xADB1C5);
         border = color(0xDFE2EB, 0x373A4A);
-        accent = color(0x5944D9, 0xA79AFF);
-        primary = color(0x6049E7, 0x7057EC);
-        soft = color(0xEEEBFF, 0x34304F);
+        accent = media ? color(0xA83817, 0xFF9676) : color(0x5944D9, 0xA79AFF);
+        primary = media ? new Color(0xF37651) : color(0x6049E7, 0x7057EC);
+        soft = media ? color(0xFFE9E2, 0x452D2B) : color(0xEEEBFF, 0x34304F);
         success = color(0x168063, 0x61D3AF);
         error = color(0xBC3E53, 0xFF8A99);
+        if (media) return;
         for (String key : new String[]{"Panel", "Label", "TextField", "TextArea", "EditorPane", "Button",
                 "Table", "TableHeader", "ComboBox", "CheckBox", "OptionPane", "List", "Spinner", "MenuItem"}) {
             UIManager.put(key + ".font", font);
@@ -139,7 +146,7 @@ final class Style {
                 boolean hover = getModel().isRollover() || getModel().isPressed();
                 boolean selected = isSelected();
                 Color fill = filled ? (isEnabled() ? primary : border) : selected || hover ? soft : card;
-                if (filled && hover && isEnabled()) fill = primary.darker();
+                if (filled && hover && isEnabled()) fill = media ? new Color(0xFF926F) : primary.darker();
                 g.setColor(fill);
                 g.fillRoundRect(0, 0, getWidth(), getHeight(), 12, 12);
                 if (!filled && !Boolean.TRUE.equals(getClientProperty("flat")) || hasFocus()) {
@@ -147,7 +154,8 @@ final class Style {
                     g.drawRoundRect(0, 0, getWidth() - 1, getHeight() - 1, 12, 12);
                 }
                 g.dispose();
-                setForeground(!isEnabled() ? muted : filled ? Color.WHITE : selected || hover ? accent : ink);
+                Color foreground = filled ? (media ? new Color(0x321910) : Color.WHITE) : selected || hover ? accent : ink;
+                setForeground(isEnabled() ? foreground : muted);
                 super.paintComponent(source);
             }
         };
@@ -193,8 +201,27 @@ final class Style {
                 g.setColor(card);
                 g.fillRect(bounds.x, bounds.y, bounds.width, bounds.height);
             }
+            @Override public void paintCurrentValue(Graphics g, Rectangle bounds, boolean hasFocus) {
+                if (comboBox.isEnabled()) {
+                    super.paintCurrentValue(g, bounds, hasFocus);
+                } else if (comboBox.getSelectedItem() != null) {
+                    g.setFont(font);
+                    g.setColor(muted);
+                    g.drawString(comboBox.getSelectedItem().toString(), bounds.x + 3,
+                            bounds.y + (bounds.height + g.getFontMetrics().getAscent() - g.getFontMetrics().getDescent()) / 2);
+                }
+            }
         });
         box.setBorder(new CompoundBorder(new LineBorder(border, 1, true), padding(6, 7)));
+        box.setRenderer(new DefaultListCellRenderer() {
+            @Override public Component getListCellRendererComponent(JList<?> list, Object value, int index,
+                    boolean selected, boolean focus) {
+                super.getListCellRendererComponent(list, value, index, selected, focus);
+                setBackground(selected ? soft : card);
+                setForeground(selected ? accent : ink);
+                return this;
+            }
+        });
         return box;
     }
 
@@ -241,7 +268,7 @@ final class Style {
                 g.setColor(box.isSelected() ? primary : muted);
                 if (box.isSelected()) {
                     g.fillRoundRect(x, y, 18, 18, 6, 6);
-                    Icons.icon(Glyph.CHECK, 16, Color.WHITE).paintIcon(c, g, x + 1, y + 1);
+                    Icons.icon(Glyph.CHECK, 16, media ? new Color(0x321910) : Color.WHITE).paintIcon(c, g, x + 1, y + 1);
                 } else g.drawRoundRect(x, y, 17, 17, 6, 6);
                 g.dispose();
             }
